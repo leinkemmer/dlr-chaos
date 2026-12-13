@@ -1,0 +1,7 @@
+__pycache__
+*.png
+*.npz
+*.pdf
+params.txt
+sim-*
+settings.json
