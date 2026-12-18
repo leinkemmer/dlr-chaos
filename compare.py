@@ -93,8 +93,10 @@ snapshot_step_set = set(snapshot_steps)
 full_snapshots, dlr_snapshots = {}, {}
 
 # name -> (scheme, perturbation, method)
-cases = {'ref': ('spline', a.eps, 'qr'), 'lagr': ('lagrange', a.eps, 'qr'),
-         'pert': ('spline', a.eps + a.pert, 'qr'), 'svd': ('spline', a.eps, 'svd')}
+cases = {'pert': ('spline', a.eps + a.pert, 'qr'),
+         'lagr': ('lagrange', a.eps, 'qr'),
+         'svd': ('spline', a.eps, 'svd'),
+         'ref': ('spline', a.eps, 'qr')}
 full_key = {'ref': 'ref', 'lagr': 'lagr', 'pert': 'pert', 'svd': 'ref'}
 
 # Warm up to the nonlinear/saturated regime with the full (no low-rank) ref solver so that the
@@ -127,7 +129,7 @@ def ic_full(eps, k=None):
 
 
 ts, full, dlr, sat, ee_full, ee_dlr, ee_sat = [], {}, {}, {}, {}, {}, {}
-sat_cases = ('ref', 'lagr', 'pert')
+sat_cases = ('pert', 'lagr', 'ref')
 
 
 def make_rec(store, ee, lowrank, snapshots=None):
@@ -222,12 +224,12 @@ def rel(A, B):
 
 err = {k: rel(dlr[k], full[full_key[k]]) for k in cases}                      # DLR vs full
 err_lagr_vs_ref = rel(dlr['lagr'], full['ref'])                               # DLR lagr vs full ref
-d_dlr = {k: rel(dlr[k], dlr['ref']) for k in ('lagr', 'pert', 'svd')}          # variant diff, DLR
-d_full = {k: rel(full[k], full['ref']) for k in ('lagr', 'pert')}              # variant diff, full
+d_dlr = {k: rel(dlr[k], dlr['ref']) for k in ('pert', 'lagr', 'svd')}          # variant diff, DLR
+d_full = {k: rel(full[k], full['ref']) for k in ('pert', 'lagr')}              # variant diff, full
 ee_err = {k: np.abs(np.array(ee_dlr[k]) - np.array(ee_full[full_key[k]])) for k in cases}
 err_sat = {k: rel(sat[k], full[k]) for k in sat_cases}
 err_sat_lagr_vs_ref = rel(sat['lagr'], full['ref'])
-d_sat = {k: rel(sat[k], sat['ref']) for k in ('lagr', 'pert')}
+d_sat = {k: rel(sat[k], sat['ref']) for k in ('pert', 'lagr')}
 ee_err_sat = {k: np.abs(np.array(ee_sat[k]) - np.array(ee_full[k])) for k in sat_cases}
 
 np.savez(os.path.join(a.out, 'compare.npz'), t=ts, **{'err_' + k: v for k, v in err.items()},
@@ -248,7 +250,13 @@ np.savez(os.path.join(a.out, 'compare.npz'), t=ts, **{'err_' + k: v for k, v in 
          sat_lyap_names=np.array(['SAT ' + k for k in sat_cases]),
          sat_lyap_values=np.array([sat_lyap['SAT ' + k] for k in sat_cases]))
 
-colors = {key: color for key, color in zip(cases, plt.rcParams['axes.prop_cycle'].by_key()['color'])}
+color_cycle = plt.rcParams['axes.prop_cycle'].by_key()['color']
+colors = {
+    'pert': color_cycle[0],
+    'lagr': color_cycle[1],
+    'svd': color_cycle[2],
+    'ref': 'tab:brown',
+}
 plot_ts = ts + nsteps_warm * a.dt
 deps_label = '{:g}'.format(deps)
 if 'e' in deps_label:
@@ -258,12 +266,13 @@ if 'e' in deps_label:
 
 
 def plot_comparison(name, keys, energy, errors, lagr_error, differences, distances, exponents, filename):
-    fig, ax = plt.subplots(2, 2, figsize=(12, 9))
+    fig, ax = plt.subplots(2, 2, figsize=(8.5, 6.38))
     for k in keys:
         label = '{} {} - full {}'.format(name, k, full_key[k])
         ax[0, 1].semilogy(plot_ts, errors[k] + 1e-18, color=colors[k], label=label)
-    ax[0, 1].semilogy(plot_ts, lagr_error + 1e-18, '--', color=colors['lagr'],
-                      label=name + ' lagr - full ref')
+    if name != 'DLR':
+        ax[0, 1].semilogy(plot_ts, lagr_error + 1e-18, '--', color=colors['lagr'],
+                          label=name + ' lagr - full ref')
     ax[0, 1].set_title('relative error f')
     for k in differences:
         ax[1, 0].semilogy(plot_ts, differences[k] + 1e-18, color=colors[k],
@@ -272,13 +281,20 @@ def plot_comparison(name, keys, energy, errors, lagr_error, differences, distanc
         ax[1, 0].semilogy(plot_ts, d_full[k] + 1e-18, '--', color=colors[k],
                           label='full ' + k + ' - full ref')
     ax[1, 0].set_title('rel. difference between variants and reference')
-    for k, d in distances.items():
-        ax[1, 1].semilogy(plot_ts, d / d[0], '--' if k.startswith('full') else '-',
+    for variant in keys:
+        k = name + ' ' + variant
+        d = distances[k]
+        ax[1, 1].semilogy(plot_ts, d / d[0], '-', color=colors[variant],
+                          label='{} (lyap={:.2f})'.format(k, exponents[k]))
+    for variant in ('pert', 'lagr', 'ref'):
+        k = 'full ' + variant
+        d = distances[k]
+        ax[1, 1].semilogy(plot_ts, d / d[0], '--', color=colors[variant],
                           label='{} (lyap={:.2f})'.format(k, exponents[k]))
     ax[1, 1].set_title(r'deviation/initial deviation for $\delta = {}$'.format(deps_label))
     for k in keys:
         ax[0, 0].plot(plot_ts, energy[k], color=colors[k], label=name + ' ' + k)
-    for k in ee_full:
+    for k in ('pert', 'lagr', 'ref'):
         if k == 'ref' and warm_t:
             ax[0, 0].plot(np.r_[warm_t[:-1], plot_ts], np.r_[warm_energy[:-1], ee_full[k]],
                           '--', color=colors[k], label='full ' + k)
@@ -287,7 +303,7 @@ def plot_comparison(name, keys, energy, errors, lagr_error, differences, distanc
     ax[0, 0].set_xlim(left=0)
     if a.problem != 'adv':
         ax[0, 0].set_yscale('log')
-    ax[0, 0].set_title('diagnostic electric energy (Poisson field)' if a.problem == 'adv'
+    ax[0, 0].set_title('diagnostic electric energy' if a.problem == 'adv'
                        else 'electric energy')
     for x in (ax[0, 1], ax[1, 0], ax[1, 1]):
         x.set_xlim(left=plot_ts[0])
@@ -299,8 +315,8 @@ def plot_comparison(name, keys, energy, errors, lagr_error, differences, distanc
     plt.close(fig)
 
 
-plot_comparison('DLR', cases, ee_dlr, err, err_lagr_vs_ref, d_dlr, dist, lyap, 'compare.pdf')
-plot_comparison('SAT', sat_cases, ee_sat, err_sat, err_sat_lagr_vs_ref, d_sat,
+plot_comparison('DLR', ('pert', 'lagr', 'svd'), ee_dlr, err, err_lagr_vs_ref, d_dlr, dist, lyap, 'compare.pdf')
+plot_comparison('SAT', ('pert', 'lagr'), ee_sat, err_sat, err_sat_lagr_vs_ref, d_sat,
                 sat_dist, sat_lyap, 'compare-sat.pdf')
 
 snapshot_times = (snapshot_steps + nsteps_warm) * a.dt
@@ -317,9 +333,10 @@ else:
         raise ValueError('snapshot times cannot be distinguished at floating-point precision')
 
 equilibrium = initial_value(0.0) if a.problem == 'll' else None
+snapshot_keys = ('pert', 'lagr', 'svd')
 for step, time_label in zip(snapshot_steps, time_labels):
-    states = [full_snapshots[full_key[k]][step] for k in cases]
-    states += [dlr_snapshots[k][step] for k in cases]
+    states = [full_snapshots[full_key[k]][step] for k in snapshot_keys]
+    states += [dlr_snapshots[k][step] for k in snapshot_keys]
     if equilibrium is not None:
         states = [state - equilibrium for state in states]
         vmax_plot = max(np.max(np.abs(state)) for state in states)
@@ -331,12 +348,12 @@ for step, time_label in zip(snapshot_steps, time_labels):
         vmax_plot = max(state.max() for state in states)
         cmap = 'viridis'
         colorbar_label = 'f(x, v)'
-    fig, axes = plt.subplots(2, len(cases), figsize=(15, 7), sharex=True, sharey=True,
+    fig, axes = plt.subplots(2, len(snapshot_keys), figsize=(12, 5.6), sharex=True, sharey=True,
                              layout='constrained')
     for ax, state, title in zip(
             axes.flat, states,
-            ['full ' + full_key[k] + (' (svd reference)' if k == 'svd' else '') for k in cases]
-            + ['DLR ' + k for k in cases]):
+            ['full ' + full_key[k] + (' (svd reference)' if k == 'svd' else '') for k in snapshot_keys]
+            + ['DLR ' + k for k in snapshot_keys]):
         image = ax.imshow(state.T, origin='lower', aspect='auto',
                           extent=(xs[0] - hx / 2, xs[-1] + hx / 2,
                                   vs[0] - hv / 2, vs[-1] + hv / 2),
